@@ -1,6 +1,11 @@
 # みんなの精算帳
 旅行ごとに支出と送金を分けて管理する、日本円専用の精算帳。静的サイトを GitHub Pages、認証と同期を専用 Firebase プロジェクトで運用する。
 
+## 公開先
+[みんなの精算帳を開く](https://mamemoyashi-tech.github.io/minna-seisan/)
+
+本番の Firebase プロジェクト ID は `minna-seisan`。`main` への push で GitHub Actions がテスト・ビルド後に Pages を更新する。以下の初回公開手順は別環境に再構築する際の手順。
+
 ## 設計
 ふたり家計簿の 179984a にある index.html、app.js、manifest を調査。セージ色（背景 #F7F9F3）、カード、金額を大きく見せる入力、Firebase の匿名認証・スナップショット購読、PWA 構成を踏襲。家計簿の接続先・保存キー・アイコンは使用しない。
 
