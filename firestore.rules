@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function signed(){return request.auth != null;}
+  function trip(t){return /databases/$(db)/documents/trips/$(t);}
+  function member(t){return /databases/$(db)/documents/users/$(request.auth.uid)/trips/$(t);}
+  function seat(t,p){return /databases/$(db)/documents/trips/$(t)/seats/$(p);}
+  function invitation(k){return /databases/$(db)/documents/invites/$(k);}
+  function inside(t){return signed() && exists(member(t));}
+  function owner(t){return signed() && get(trip(t)).data.owner==request.auth.uid;}
+  function openTrip(t){return !get(trip(t)).data.archived;}
+  function bump(t){return inside(t) && openTrip(t) && getAfter(trip(t)).data.rev==get(trip(t)).data.rev+1;}
+  function claim(t,p,k){return k is string && exists(invitation(k)) && get(invitation(k)).data.trip==t && get(invitation(k)).data.pid==p && get(invitation(k)).data.until>request.time && openTrip(t) && !existsAfter(invitation(k));}
+  match /users/{u}/trips/{t}{
+   allow read: if signed() && request.auth.uid==u;
+   allow create: if signed() && request.auth.uid==u && getAfter(seat(t,request.resource.data.pid)).data.uid==u &&
+      (getAfter(trip(t)).data.owner==u || claim(t,request.resource.data.pid,request.resource.data.key));
+  }
+  match /invites/{k}{
+   allow get: if signed() && resource.data.until>request.time;
+   allow create: if owner(request.resource.data.trip) && openTrip(request.resource.data.trip) && request.resource.data.pid in get(trip(request.resource.data.trip)).data.names && !exists(seat(request.resource.data.trip,request.resource.data.pid)) && request.resource.data.until<=request.time+duration.value(8,'d');
+   allow delete: if owner(resource.data.trip) || (signed() && getAfter(member(resource.data.trip)).data.key==k && getAfter(seat(resource.data.trip,resource.data.pid)).data.uid==request.auth.uid);
+  }
+  match /trips/{t}{
+   function valid(){let d=request.resource.data;return d.names is map && d.names.size()>=2 && d.name is string && d.name.size()>0 && d.name.size()<=200 && d.start is string && d.end is string && (d.start=='' || d.end=='' || d.end>=d.start) && d.archived is bool;}
+   allow get: if inside(t);
+   allow create: if signed() && request.resource.data.owner==request.auth.uid && valid() && !request.resource.data.archived && request.resource.data.rev==0 && getAfter(member(t)).data.pid in request.resource.data.names;
+   allow update: if (inside(t) && openTrip(t) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rev']) && request.resource.data.rev==resource.data.rev+1)
+    || (owner(t) && valid() && request.resource.data.names.keys().hasAll(resource.data.names.keys()) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','start','end','names','archived']) && (!resource.data.archived || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived'])));
+   match /seats/{p}{
+    allow read: if inside(t);
+    allow create: if signed() && request.resource.data.uid==request.auth.uid && getAfter(member(t)).data.pid==p && (getAfter(trip(t)).data.owner==request.auth.uid || claim(t,p,getAfter(member(t)).data.key));
+   }
+   match /expenses/{e}{
+    function validExpense(){let d=request.resource.data;let names=get(trip(t)).data.names;return d.keys().hasOnly(['payer','targets','amount','category','date','detail','memo','author','created','updated','deleted','version']) && d.amount is int && d.amount>0 && d.amount<=999999999999 && d.payer in names && d.targets is list && d.targets.size()>0 && d.targets.toSet().size()==d.targets.size() && names.keys().hasAll(d.targets) && d.category in ['宿泊費','交通費','ガソリン代','高速道路料金','駐車場代','食費','観光・入場料','買物','その他'] && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && d.detail is string && d.memo is string && d.deleted is bool && d.updated==request.time;}
+    allow read: if inside(t);
+    allow create: if bump(t) && validExpense() && !request.resource.data.deleted && request.resource.data.version==1 && request.resource.data.created==request.time && request.resource.data.author==get(member(t)).data.pid;
+    allow update: if bump(t) && validExpense() && !resource.data.deleted && request.resource.data.version==resource.data.version+1 && request.resource.data.author==resource.data.author && request.resource.data.created==resource.data.created;
+   }
+   match /payments/{p}{
+    allow read: if inside(t);
+    allow create: if bump(t) && request.resource.data.keys().hasOnly(['from','to','amount','author','created','cancelled']) && request.resource.data.from in get(trip(t)).data.names && request.resource.data.to in get(trip(t)).data.names && request.resource.data.from!=request.resource.data.to && request.resource.data.amount is int && request.resource.data.amount>0 && request.resource.data.author==get(member(t)).data.pid && request.resource.data.created==request.time && request.resource.data.cancelled==false;
+    allow update: if bump(t) && !resource.data.cancelled && request.resource.data.cancelled==true && request.resource.data.cancelledAt==request.time && request.resource.data.cancelledBy==get(member(t)).data.pid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cancelled','cancelledAt','cancelledBy']);
+   }
+  }
+ }
+}
